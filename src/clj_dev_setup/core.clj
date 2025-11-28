@@ -3,7 +3,9 @@
             [bling.fonts.ansi-shadow :as ansi-shadow]
             [clj-commons.pretty.repl :as pretty]
             [clj-reload.core :as reload]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.pprint :as pprint]
             [clojure.string :as string]
             [clojure.tools.logging :as log]
             [clojure.walk :as walk]
@@ -137,16 +139,30 @@
          (catch Throwable t
            (log/error t "init! failed:" (ex-message t))))))))
 
+(defn x-to-f [x]
+  (when x
+    (let [edn-map (edn/read-string (slurp "deps.edn"))
+          f (get-in edn-map [:aliases (keyword (name x)) :exec-fn])]
+      f)))
+
+(defn x-to-args [x]
+  (when x
+    (let [edn-map (edn/read-string (slurp "deps.edn"))
+          args (get-in edn-map [:aliases (keyword (name x)) :exec-args])]
+      args)))
 
 (defn entrypoint! [opts]
   (clear-screen)
   (init! opts)
-  (let [f (or (:f opts) (:fn opts))]
+  (let [f (or (:f opts)
+              (:fn opts)
+              (x-to-f (:x opts)))]
     (log/info "Dispatching to" f)
     (show-banner (get opts :banner))
     (require (symbol (namespace f)))
     (try
-      ((resolve f) opts)
+      (let [args (merge opts (x-to-args (:x opts)))]
+        ((resolve f) args))
       (catch Throwable t
         (log/error t "Dispatch crashed:" (ex-message t))))
     @(promise)))
