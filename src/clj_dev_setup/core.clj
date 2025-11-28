@@ -1,14 +1,19 @@
 (ns clj-dev-setup.core
-  (:require [clj-commons.pretty.repl :as pretty]
+  (:require [bling.banner :as banner]
+            [bling.fonts.ansi-shadow :as ansi-shadow]
+            [clj-commons.pretty.repl :as pretty]
             [clj-reload.core :as reload]
             [clojure.java.io :as io]
             [clojure.string :as string]
             [clojure.tools.logging :as log]
             [clojure.walk :as walk]
             [nextjournal.beholder :as beholder]
-            [nrepl.middleware.print]))
+            [nrepl.middleware.print])
+  (:import (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
+
+(defonce font-ansi-shadow ansi-shadow/ansi-shadow)
 
 (defn- to-sorted-map [v]
   (walk/postwalk
@@ -39,7 +44,33 @@
     (reset! reload-started true)))
 
 
-(defn on-file-change [file-change-info]
+(defn clear-screen []
+  (print "\033[3J") ;; clear scrollback
+  (flush)
+  (print "\033[H") ;; move cursor to top left of the screen
+  (flush)
+  (print "\033[2J") ;; clear whole screen without moving the cursor
+  (flush))
+
+(defn show-banner [banner]
+  (when banner
+    (println
+      (banner/banner
+        {:font               font-ansi-shadow
+         :text               banner
+         :gradient-direction (rand-nth
+                               [:to-left
+                                :to-top
+                                :to-bottom
+                                :to-right])
+         :gradient-colors    (rand-nth
+                               [[:yellow :purple]
+                                [:orange :purple]
+                                [:red :magenta]
+                                [:green :blue]
+                                [:cool :warm]])}))))
+
+(defn on-file-change [{:keys [banner]} file-change-info]
   #_(try
       (when (and file-change-info
                  (string/includes? (str (get file-change-info :path))
@@ -50,13 +81,15 @@
       (catch Throwable t
         (log/error "setLastModified failed: " (ex-message t))))
   (try
+    (clear-screen)
+    (show-banner banner)
     (reload/reload)
     (catch Throwable t
       (log/error "Reload failed: " (ex-message t)))))
 
-(defn start-file-watcher! [folders]
+(defn start-file-watcher! [{:keys [folders] :as config}]
   (when (false? @file-watcher-started?)
-    (apply beholder/watch on-file-change folders)
+    (apply beholder/watch (fn [change] (on-file-change config change)) folders)
     (reset! file-watcher-started? true)))
 
 (defonce default-folders (->> ["src" "dev" "test" "resources" "test-resources"]
@@ -81,6 +114,7 @@
   (alter-var-root
     #'clj-commons.format.exceptions/*default-frame-rules*
     (constantly (->> *omit-stacktrace-frames*
+                     (mapv (fn [regex] (Pattern/compile regex)))
                      (mapcat (fn [regex]
                                [[:name regex :omit]
                                 [:package regex :omit]]))
@@ -89,7 +123,7 @@
 (defn init!
   ([]
    (init! {}))
-  ([{:keys [folders]
+  ([{:keys [folders banner]
      :or   {folders default-folders}}]
    (if (= [] folders)
      (throw (ex-info ":folders is empty" {}))
@@ -97,15 +131,22 @@
        (try
          (init-pretty!)
          (start-reload! folders)
-         (start-file-watcher! folders)
+         (start-file-watcher! {:folders folders
+                               :banner  banner})
          (log/info "Watching folders:" folders)
          (catch Throwable t
            (log/error t "init! failed:" (ex-message t))))))))
 
+
 (defn entrypoint! [opts]
+  (clear-screen)
   (init! opts)
   (let [f (or (:f opts) (:fn opts))]
-    (log/info "dispatching to" f)
+    (log/info "Dispatching to" f)
+    (show-banner (get opts :banner))
     (require (symbol (namespace f)))
-    ((resolve f) opts)
+    (try
+      ((resolve f) opts)
+      (catch Throwable t
+        (log/error t "Dispatch crashed:" (ex-message t))))
     @(promise)))
