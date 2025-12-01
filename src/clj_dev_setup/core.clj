@@ -11,11 +11,17 @@
             [clojure.walk :as walk]
             [nextjournal.beholder :as beholder]
             [nrepl.middleware.print])
-  (:import (java.util.regex Pattern)))
+  (:import (java.util Locale)
+           (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
 
 (defonce font-ansi-shadow ansi-shadow/ansi-shadow)
+
+(defn thousand-separator
+  [x]
+  (-> (String/format Locale/GERMANY "%,d" (to-array [x]))
+      (string/replace "." "_")))
 
 (defn- to-sorted-map [v]
   (walk/postwalk
@@ -47,11 +53,11 @@
 
 
 (defn clear-screen []
-  (print "\033[3J") ;; clear scrollback
+  (print "\033[3J")                                         ;; clear scrollback
   (flush)
-  (print "\033[H") ;; move cursor to top left of the screen
+  (print "\033[H")                                          ;; move cursor to top left of the screen
   (flush)
-  (print "\033[2J") ;; clear whole screen without moving the cursor
+  (print "\033[2J")                                         ;; clear whole screen without moving the cursor
   (flush))
 
 (defn show-banner [banner]
@@ -72,6 +78,9 @@
                                 [:green :blue]
                                 [:cool :warm]])}))))
 
+(defonce given-opts (atom {}))
+(declare dispatch-f!)
+
 (defn on-file-change [{:keys [banner]} file-change-info]
   #_(try
       (when (and file-change-info
@@ -86,6 +95,8 @@
     (clear-screen)
     (show-banner banner)
     (reload/reload)
+    (when (true? (:relaunch @given-opts))
+      (dispatch-f! (:f @given-opts) (dissoc @given-opts :f)))
     (catch Throwable t
       (log/error "Reload failed: " (ex-message t)))))
 
@@ -151,18 +162,31 @@
           args (get-in edn-map [:aliases (keyword (name x)) :exec-args])]
       args)))
 
+(defn dispatch-f! [f opts]
+  (let [start-ms (System/currentTimeMillis)]
+    (log/info "Dispatching to" f)
+    (require (symbol (namespace f)))
+    (try
+      ((resolve f) opts)
+      (let [diff-ms (- (System/currentTimeMillis)
+                       start-ms)]
+        (log/info "Dispatch fn executed in" (thousand-separator diff-ms) "ms"))
+      (catch Throwable t
+        (log/error t "Dispatch crashed:" (ex-message t))))))
+
 (defn entrypoint! [opts]
   (clear-screen)
   (init! opts)
   (let [f (or (:f opts)
               (:fn opts)
-              (x-to-f (:x opts)))]
-    (log/info "Dispatching to" f)
+              (x-to-f (:x opts)))
+        opts' (merge opts
+                     (x-to-args (:x opts))
+                     {:f f})]
+    (reset! given-opts opts')
     (show-banner (get opts :banner))
-    (require (symbol (namespace f)))
-    (try
-      (let [args (merge opts (x-to-args (:x opts)))]
-        ((resolve f) args))
-      (catch Throwable t
-        (log/error t "Dispatch crashed:" (ex-message t))))
+    (dispatch-f! f opts')
+    (if (true? (:relaunch @given-opts))
+      (log/info "Waiting for file changes ... Will re-launch dispatch function on change.")
+      (log/info "Waiting for file changes. Dispatch function will not be re-launched."))
     @(promise)))

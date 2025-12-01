@@ -14,8 +14,9 @@ In `~/.clojure/deps.edn` put
 ## Usage
 
 ```
-clj -X:clj-dev-setup :f my.namespace/function
+clojure -X:test:clj-dev-setup :x test :relaunch true :banner '"very test"'
 ```
 
-`my.namespace/function` will receive the same argument as `-X:clj-dev-setup`.
+where `test` is the local alias you want to execute. The `exec-fn` in `:x` will receive
+the same arguments as what you pass to `clj-dev-setup.core/entrypoint!`.
 
